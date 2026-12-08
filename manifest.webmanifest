@@ -1,0 +1,17 @@
+{
+ "name": "DFR Satellite",
+ "short_name": "DFR Satellite",
+ "description": "Case creation, evidence intake and custody on the phone. Exports a .dfritems file for DFR Manager. Data stays on the phone.",
+ "id": "./",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "portrait",
+ "background_color": "#121820",
+ "theme_color": "#121820",
+ "icons": [
+  {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
+  {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"},
+  {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+ ]
+}

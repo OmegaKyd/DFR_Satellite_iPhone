@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="theme-color" content="#121820">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DFR Satellite">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>DFR Satellite</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="navbar">
+  <button type="button" class="back invisible" id="back">‹ <span id="backLabel">Back</span></button>
+  <span class="brand"><img src="icon-192.png" alt=""><span id="title">DFR Satellite</span></span>
+  <span class="net" id="net">Offline</span>
+</header>
+<main id="view" class="content"></main>
+<nav class="tabbar" id="tabbar">
+  <button type="button" data-tab="cases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 7h18v13H3zM8 7V4h8v3"/></svg>Cases<span class="badge hidden" id="badge"></span></button>
+  <button type="button" data-tab="evidence"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 2h10v20H7zM11 18h2"/></svg>Evidence</button>
+  <button type="button" data-tab="custody"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h13M14 4l3 3-3 3M20 17H7M10 14l-3 3 3 3"/></svg>Custody</button>
+  <button type="button" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Settings</button>
+</nav>
+<div id="toast" class="toast hidden" role="status"></div>
+<script src="dfritems.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
