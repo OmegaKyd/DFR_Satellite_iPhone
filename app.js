@@ -2,7 +2,7 @@
  * Nothing is sent anywhere. Export builds a .dfritems file (DFR Manager's format version 1) on the phone and hands it
  * to the iOS share sheet (Mail, Save to Files, a cloud app) or downloads it. */
 "use strict";
-const APP_VERSION = "1.0.1";  // keep equal to VERSION in sw.js
+const APP_VERSION = "1.0.2";  // keep equal to VERSION in sw.js
 const LISTS = {
   types: ["Etech", "CPU", "Storage Device", "SW Data", "Other"],
   storage: ["Loose Hard Drive", "External Hard Drive", "USB Flash Drive", "Memory Card", "Other"],
@@ -265,6 +265,124 @@ async function markExported(itemIds, built, how) {
     for (const id of itemIds) t.objectStore("items").put({ ...itemById(id), exported_at: built.stamp });
     t.objectStore("exports").add({ at: built.stamp, file_name: built.name, items: built.manifest.items.length, custody: built.manifest.custody.length, how });
   });
+  await pruneExportLog();
+}
+
+// ---------- export log (1.0.2: only the newest EXPORT_LOG_KEEP entries are kept) ----------
+const EXPORT_LOG_KEEP = 10;
+// Deletes export-log entries beyond the newest EXPORT_LOG_KEEP. The log is only a history list: the exported status of
+// items and cases lives in items.exported_at, which this never touches. Returns how many entries were deleted.
+async function pruneExportLog(keep = EXPORT_LOG_KEEP) {
+  return tx(["exports"], "readwrite", async (t) => {
+    const store = t.objectStore("exports");
+    // request chaining only: awaiting a promise would let the transaction close before the deletes
+    const keys = (await req(store.getAllKeys())).sort((a, b) => b - a);
+    const old = keys.slice(keep);
+    for (const k of old) store.delete(k);
+    return old.length;
+  });
+}
+async function clearExportLog() {
+  return tx(["exports"], "readwrite", async (t) => {
+    const store = t.objectStore("exports");
+    const n = await req(store.count());
+    store.clear();
+    return n;
+  });
+}
+
+// ---------- fully exported cases (1.0.2: "Delete Exported Cases") ----------
+// A case counts as fully exported when it has at least one item and every item is "Exported ..." (exported, nothing
+// changed since). Custody entries are written with their item, and adding one updates the item, so an item's state
+// covers its custody. "No Items", "Not Exported", "Partly Exported" and "Changed Since Export" cases are kept.
+const fullyExportedCases = () => data.cases.filter((c) => caseState(c.id).startsWith("Exported "))
+  .sort((a, b) => a.case_number.localeCompare(b.case_number, undefined, { numeric: true }));
+
+// ---------- confirm dialog (in the app's style; resolves true when the confirm button is pressed) ----------
+function askConfirm({ title, body, confirmLabel, danger = false }) {
+  return new Promise((resolve) => {
+    const back = document.createElement("div");
+    back.className = "dialog-back";
+    back.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+        <h3 id="dlgTitle">${esc(title)}</h3><div class="dialog-body">${body}</div>
+        <div class="big"><button type="button" class="btn" data-dlg="no">Cancel</button>
+        <button type="button" class="btn ${danger ? "danger-solid" : "solid"}" data-dlg="yes">${esc(confirmLabel)}</button></div></div>`;
+    const done = (answer) => { back.remove(); resolve(answer); };
+    back.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-dlg]");
+      if (b) done(b.dataset.dlg === "yes");
+      else if (e.target === back) done(false);
+    });
+    document.body.appendChild(back);
+    back.querySelector('[data-dlg="no"]').focus();
+  });
+}
+
+// ---------- Clear Cache (1.0.2) ----------
+async function clearCache() {
+  const online = navigator.onLine;
+  const ok = await askConfirm({
+    title: "Clear Cache",
+    body: `<p>This clears the app files saved on this phone for offline use and the export log (Recent Exports).</p>
+      <p>Kept: your settings, all cases, items and custody, and each item's exported status.</p>
+      ${online ? "" : `<p class="warn-text"><b>You are offline.</b> The app needs internet to download its files again, so it may not open until you are online.</p>`}`,
+    confirmLabel: "Clear Cache",
+  });
+  if (!ok) return;
+  let cachesCleared = 0;
+  if (window.caches) {
+    const keys = await caches.keys();
+    for (const k of keys) if (await caches.delete(k)) cachesCleared++;
+  }
+  const logCleared = await clearExportLog();
+  await load();
+  let again = "";
+  if (online) {
+    try {
+      // ask the service worker to download the app files again into a fresh cache (no page reload)
+      let reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null;
+      if (!reg && "serviceWorker" in navigator) reg = await navigator.serviceWorker.register("sw.js");
+      const worker = reg && (reg.active || (await navigator.serviceWorker.ready).active);
+      if (!worker) throw new Error("no service worker");
+      const saved = await new Promise((resolve) => {
+        const ch = new MessageChannel();
+        const timer = setTimeout(() => resolve(false), 20000);
+        ch.port1.onmessage = (e) => { clearTimeout(timer); resolve(!!(e.data && e.data.ok)); };
+        worker.postMessage("recache", [ch.port2]);
+      });
+      if (!saved) throw new Error("recache failed");
+      again = " App files downloaded again for offline use.";
+    } catch (_) {
+      again = " The app files could not be downloaded again; open the app online later.";
+    }
+  } else {
+    again = " Connect to the internet and open the app again to download its files for offline use.";
+  }
+  toast(`Cache cleared: ${cachesCleared} saved file set${cachesCleared === 1 ? "" : "s"} and ${logCleared} export log entr${logCleared === 1 ? "y" : "ies"}.${again}`);
+  render();
+}
+
+// ---------- Delete Exported Cases (1.0.2) ----------
+async function deleteExportedCases() {
+  const cases = fullyExportedCases();
+  if (!cases.length) { toast("No fully exported cases to delete."); return; }
+  const ids = new Set(cases.map((c) => c.id));
+  const items = data.items.filter((i) => ids.has(i.case_id));
+  const itemIds = new Set(items.map((i) => i.id));
+  const custody = data.custody.filter((c) => itemIds.has(c.item_id));
+  const ok = await askConfirm({
+    title: "Delete Exported Cases",
+    body: `<p>Delete ${cases.length} fully exported case${cases.length === 1 ? "" : "s"} from this phone, with ${items.length} item${items.length === 1 ? "" : "s"} and ${custody.length} custody entr${custody.length === 1 ? "y" : "ies"}?</p>
+      <ul class="dialog-list">${cases.map((c) => `<li>${esc(c.case_number)} <span class="sub">${caseItems(c.id).length} item${caseItems(c.id).length === 1 ? "" : "s"}</span></li>`).join("")}</ul>
+      <p>Cases that are not exported, partly exported or changed since export are kept. Your settings are kept.</p>
+      <p class="warn-text"><b>This can't be undone.</b> Make sure DFR Manager has imported these cases.</p>`,
+    confirmLabel: "Delete Exported Cases", danger: true,
+  });
+  if (!ok) return;
+  await removeRows("cases", [...ids]);
+  await load();
+  toast(`Deleted ${cases.length} exported case${cases.length === 1 ? "" : "s"} (${items.length} item${items.length === 1 ? "" : "s"}) from this phone.`);
+  render();
 }
 function download(file) {
   const url = URL.createObjectURL(file);
@@ -313,7 +431,7 @@ function crimeOptions(chosen) {
 const val = (id) => ($(id) ? $(id).value.trim() : "");
 function reminderHtml() {
   const n = unexported().length;
-  return n ? `<div class="reminder"><b>${n} item${n === 1 ? "" : "s"} not exported yet.</b> iPhone can clear website data. Export after each intake and keep the file until DFR Manager has imported it.
+  return n ? `<div class="reminder"><b>${n} item${n === 1 ? "" : "s"} not exported yet.</b> Your phone can clear website data. Export after each intake and keep the file until DFR Manager has imported it.
     <button type="button" class="btn solid" data-go="#/export">Export Items (.dfritems)</button></div>` : "";
 }
 
@@ -554,19 +672,23 @@ async function screenSettings(view) {
   try { estimate = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; } catch (_) { /* not offered */ }
   const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const recent = data.exports.slice().sort((a, b) => b.id - a.id).slice(0, 10);
-  view.innerHTML = `<form id="form" class="card"><h3>Examiner</h3>
+  view.innerHTML = `<p class="version-line">DFR Satellite ${esc(APP_VERSION)} Mobile</p>
+    <form id="form" class="card"><h3>Examiner</h3>
       ${field("sName", "Examiner Name", s.examiner_name, 'autocomplete="name"')}${field("sAgency", "Agency", s.agency)}
       <p class="hint">Written into each export and used as the default name on custody entries.</p>
       <div class="big"><button class="btn solid" type="submit">Save Settings</button></div></form>
     <div class="card"><h3>Storage On This Phone</h3><dl class="kv">
-      <dt>Kept By iPhone</dt><dd>${persisted === null ? "Not reported" : persisted ? "Yes (persistent storage granted)" : "Not guaranteed"}</dd>
+      <dt>Kept By This Phone</dt><dd>${persisted === null ? "Not reported" : persisted ? "Yes (persistent storage granted)" : "Not guaranteed"}</dd>
       <dt>Home Screen App</dt><dd>${standalone ? "Yes" : "No (open from the Home Screen icon)"}</dd>
       <dt>Used</dt><dd>${estimate && estimate.usage !== undefined ? (estimate.usage / 1024).toFixed(0) + " KB" : "Not reported"}</dd>
       <dt>Cases / Items</dt><dd>${data.cases.length} / ${data.items.length} (${unexported().length} not exported)</dd></dl>
-      <p class="hint">iPhone can clear website data. Export after each intake and keep the file until DFR Manager has imported it.</p>
-      <div class="big"><button type="button" class="btn" id="persist">Ask iPhone To Keep Data</button></div></div>
+      <p class="hint">Your phone can clear website data. Export after each intake and keep the file until DFR Manager has imported it.</p>
+      <div class="big"><button type="button" class="btn" id="persist">Ask This Phone To Keep Data</button></div>
+      <div class="big"><button type="button" class="btn" id="clearCache">Clear Cache</button></div>
+      <div class="big"><button type="button" class="btn danger" id="deleteExported">Delete Exported Cases</button></div>
+      <p class="hint">Clear Cache removes the app files saved for offline use and the export log. Delete Exported Cases removes only cases that are fully exported and unchanged since.</p></div>
     <div class="card"><h3>Recent Exports</h3>${recent.map((x) => `<div class="entry"><div class="when">${esc(x.file_name)}</div><div class="who">${esc(x.at)} · ${x.items} item${x.items === 1 ? "" : "s"} · ${x.custody} custody · ${x.how === "share" ? "Shared" : "Downloaded"}</div></div>`).join("") || `<p class="hint">Nothing exported yet.</p>`}</div>
-    <div class="card"><h3>About</h3><p class="hint">DFR Satellite ${APP_VERSION} for iPhone. Case data stays on this phone; the app sends nothing anywhere. Device ID ${esc(s.device_id || "")}.</p>
+    <div class="card"><h3>About</h3><p class="hint">DFR Satellite ${APP_VERSION} Mobile. Case data stays on this phone; the app sends nothing anywhere. Device ID ${esc(s.device_id || "")}.</p>
       <div class="big"><button type="button" class="btn danger" id="erase">Erase All Data On This Phone</button></div></div>`;
   $("form").onsubmit = async (e) => {
     e.preventDefault();
@@ -575,9 +697,11 @@ async function screenSettings(view) {
   };
   $("persist").onclick = async () => {
     const ok = navigator.storage && navigator.storage.persist ? await navigator.storage.persist().catch(() => false) : false;
-    toast(ok ? "iPhone will keep this app's data." : "iPhone did not promise to keep the data. Keep exporting after each intake.", !ok);
+    toast(ok ? "This phone will keep this app's data." : "This phone did not promise to keep the data. Keep exporting after each intake.", !ok);
     render();
   };
+  $("clearCache").onclick = clearCache;
+  $("deleteExported").onclick = deleteExportedCases;
   $("erase").onclick = async () => {
     const left = unexported().length;
     if (prompt(`Erase every case, item and custody entry on this phone?${left ? ` ${left} item(s) are not exported.` : ""}\nType ERASE to confirm.`) !== "ERASE") return;
@@ -630,6 +754,7 @@ window.addEventListener("offline", paintNet);
   try {
     db = await openDb();
     await load();
+    try { await pruneExportLog(); await load(); } catch (_) { /* the log is trimmed after the next export */ }
     if (!data.settings.device_id) await setSetting("device_id", "pwa-" + randomHex(12));
     if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then((p) => p || navigator.storage.persist()).catch(() => {});
     if (!data.settings.examiner_name && !location.hash) location.hash = "#/settings";
