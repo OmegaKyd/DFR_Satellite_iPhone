@@ -1,7 +1,7 @@
 /* DFR Satellite service worker: keeps the app files on the phone so it opens with no signal.
  * Only the app's own files are cached. Case data lives in IndexedDB and is never sent anywhere.
  * Change VERSION (and APP_VERSION in app.js) whenever any file changes; the phone then fetches the new set. */
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const CACHE = `dfr-satellite-${VERSION}`;
 const FILES = ["./", "index.html", "app.js", "app.css", "dfritems.js", "manifest.webmanifest",
   "icon-180.png", "icon-192.png", "icon-512.png"];

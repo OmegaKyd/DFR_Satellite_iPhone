@@ -2,7 +2,7 @@
  * Nothing is sent anywhere. Export builds a .dfritems file (DFR Manager's format version 1) on the phone and hands it
  * to the iOS share sheet (Mail, Save to Files, a cloud app) or downloads it. */
 "use strict";
-const APP_VERSION = "1.0.0";  // keep equal to VERSION in sw.js
+const APP_VERSION = "1.0.1";  // keep equal to VERSION in sw.js
 const LISTS = {
   types: ["Etech", "CPU", "Storage Device", "SW Data", "Other"],
   storage: ["Loose Hard Drive", "External Hard Drive", "USB Flash Drive", "Memory Card", "Other"],
@@ -15,6 +15,97 @@ const LISTS = {
   actions: ["Intake", "Transfer", "Release", "Return"],
   scales: ["GB", "TB", "MB"],
 };
+// The case Crime list: exactly DFR Manager 1.0.34's CRIMES (the DFR Tracker list), same order. Not user-editable there
+// either. DFR Manager's .dfritems import creates a new case through its save_case, which refuses any other crime, so
+// DFR Satellite offers only these (plus blank). The laptop app's tests/test_crime.py checks both lists against DFR Manager affd806.
+const CRIMES = [
+    "Aggravated Assault / Battery",
+    "Aiding & Abetting / Accessory",
+    "Arson",
+    "Assault / Battery",
+    "Assault w/ deadly weapon",
+    "Attempted Murder",
+    "Auto theft",
+    "Bank Robbery",
+    "Bomb Threats",
+    "Bribery",
+    "Burglary",
+    "Check Larceny",
+    "Child Abandonment",
+    "Child Abuse",
+    "Child Exploitation",
+    "Child Pornography",
+    "Commitment",
+    "Computer Crime",
+    "Conspiracy",
+    "Credit / Debit Card Fraud",
+    "Criminal Contempt",
+    "CSAM (Child Sexual Abuse Materials)",
+    "Cyber Bullying",
+    "Cyber Fraud Task Force",
+    "Cyber Stalking",
+    "Cyber Threats",
+    "Distracted / Reckless Driver",
+    "Disorderly Conduct",
+    "Disturbing the Peace",
+    "Domestic Violence",
+    "Drugs",
+    "DUI / DWI",
+    "Elder abuse",
+    "Embezzlement",
+    "Extortion",
+    "False ID",
+    "False Imprisonment",
+    "Financial Schemes",
+    "Firearms Violation",
+    "Fraud Cyber",
+    "Fraud General",
+    "Fugitive",
+    "Harassment",
+    "Hate Crimes",
+    "Homicide",
+    "Human Trafficking",
+    "Identity Theft",
+    "Illegal gambling",
+    "Indecent Exposure",
+    "Insurance Fraud",
+    "Kidnapping",
+    "Lewd & Lascivious Acts",
+    "Manslaughter: Involuntary",
+    "Manslaughter: Voluntary",
+    "Money Laundering",
+    "Murder",
+    "Network Intrusion",
+    "Non Check Forgery",
+    "Perjury",
+    "Police Involved Shooting",
+    "Probation Violation",
+    "Prostitution",
+    "Public Corruption",
+    "Public Intoxication",
+    "Racketeering / RICO",
+    "Rape",
+    "Robbery",
+    "Securities Fraud",
+    "Sexual Assault",
+    "Shoplifting",
+    "Skimming",
+    "Smuggling",
+    "Solicitation",
+    "Solicitation of a Minor",
+    "Stalking",
+    "Suicide",
+    "Suspicious Death",
+    "Suspicious Circumstances - Criminal Act to be Determined",
+    "Tax Evasion / Fraud",
+    "Theft / Larceny",
+    "Vehicle Forensics",
+    "Vandalism",
+    "Voyeurism",
+    "White Collar Crimes",
+    "Wire Fraud",
+];
+
 const CASE_FIELDS = ["case_number", "status", "priority", "examiner_role", "request_agency", "request_city", "request_officer_title",
   "request_officer_name", "request_date", "crime", "icac", "suspect_name", "exam_notes"];
 const ITEM_FIELDS = ["evidence_number", "evidence_type", "other_type", "agency_number", "priority", "owner", "legal", "make", "model",
@@ -95,6 +186,7 @@ async function saveCase(values, id) {
   const number = (values.case_number || "").trim();
   if (!number) throw new Error("Enter the case number.");
   if (data.cases.some((c) => c.case_number.toLowerCase() === number.toLowerCase() && c.id !== id)) throw new Error(`The case number ${number} is already here.`);
+  if (values.crime && !CRIMES.includes(values.crime)) throw new Error("Crime must come from the DFR Tracker list.");
   const stamp = nowStamp();
   const existing = id ? caseById(id) : null;
   const row = { ...(existing || { status: "Open", priority: "Normal", icac: "No", examiner: data.settings.examiner_name || "", created: stamp }), ...values, case_number: number, updated: stamp };
@@ -211,6 +303,13 @@ function toast(text, bad = false) { const t = $("toast"); t.textContent = text; 
 const opts = (list, chosen, blank = false) => (blank ? [""] : []).concat(list).map((v) => `<option value="${esc(v)}" ${v === (chosen ?? "") ? "selected" : ""}>${esc(v)}</option>`).join("");
 const field = (id, label, value, extra = "") => `<div class="f"><label for="${id}">${label}</label><input id="${id}" value="${esc(value)}" ${extra}></div>`;
 const select = (id, label, list, value, blank = true) => `<div class="f"><label for="${id}">${label}</label><select id="${id}">${opts(list, value, blank)}</select></div>`;
+// Crime: DFR Manager's single-choice dropdown (blank + the DFR Tracker list, same order). A value saved before this
+// version that is not on the list stays selectable (marked) so editing the case does not silently clear it; saving it
+// is refused, as DFR Manager refuses it.
+function crimeOptions(chosen) {
+  const extra = chosen && !CRIMES.includes(chosen) ? `<option value="${esc(chosen)}" selected>${esc(chosen)} (Not On The DFR Tracker List)</option>` : "";
+  return `<option value=""></option>${extra}${opts(CRIMES, chosen, false)}`;
+}
 const val = (id) => ($(id) ? $(id).value.trim() : "");
 function reminderHtml() {
   const n = unexported().length;
@@ -268,7 +367,7 @@ function screenCaseForm(view, id) {
     <div class="fgrid mt">${field("fDate", "Request Date", c.request_date || (id ? "" : today()), 'type="date"')}${select("fIcac", "ICAC", ["No", "Yes"], c.icac || "No", false)}</div>
     ${field("fAgency", "Request Agency", c.request_agency)}
     <div class="fgrid mt">${field("fOfficerTitle", "Officer Title", c.request_officer_title)}${field("fOfficer", "Officer Name", c.request_officer_name)}</div>
-    <div class="fgrid mt">${field("fCrime", "Crime", c.crime)}${field("fSuspect", "Suspect", c.suspect_name)}</div>
+    <div class="fgrid mt"><div class="f"><label for="fCrime">Crime</label><select id="fCrime">${crimeOptions(c.crime)}</select></div>${field("fSuspect", "Suspect", c.suspect_name)}</div>
     <div class="fgrid mt">${field("fCity", "Request City", c.request_city)}${select("fRole", "Examiner Role", LISTS.roles, c.examiner_role)}</div>
     <div class="fgrid mt">${select("fStatus", "Status", LISTS.statuses, c.status || "Open", false)}${select("fPriority", "Priority", LISTS.priorities, c.priority || "Normal", false)}</div>
     <div class="f"><label for="fNotes">Notes</label><textarea id="fNotes">${esc(c.exam_notes)}</textarea></div>
